@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Входящие заявки</title>
+  <style>
+    body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
+    textarea { box-sizing: border-box; display: block; width: 100%; margin: .5rem 0; padding: .5rem; font: inherit; }
+    button { padding: .4rem .8rem; font: inherit; }
+    button:disabled { opacity: .6; }
+    h2 { margin: 1rem 0 .25rem; font-size: 1rem; }
+    #topic { margin: 0; }
+    #draft { white-space: pre-wrap; margin: 0; padding: .75rem 1rem; background: #f6f7f9; border-radius: .4rem; }
+    #notice { margin-top: 1rem; padding: .75rem 1rem; background: #f4f1ea; border-radius: .4rem; }
+  </style>
+</head>
+<body>
+  <h1>Входящие заявки</h1>
+  <form>
+    <label for="message">Текст заявки</label>
+    <textarea id="message" rows="4" autocomplete="off"></textarea>
+    <button type="submit">Разобрать заявку</button>
+  </form>
+  <div id="result">
+    <p id="notice" hidden role="status"></p>
+    <section id="outcome" hidden>
+      <h2>Тема</h2>
+      <p id="topic"></p>
+      <h2>Черновик</h2>
+      <p id="draft" role="status"></p>
+    </section>
+  </div>
+  <script type="module">
+    const topics = {
+      delivery: "Доставка",
+      pricing: "Стоимость",
+      other: "Другое",
+    };
+    const form = document.querySelector("form");
+    const message = document.querySelector("#message");
+    const button = form.querySelector("button");
+    const result = document.querySelector("#result");
+    const notice = document.querySelector("#notice");
+    const outcome = document.querySelector("#outcome");
+    const topic = document.querySelector("#topic");
+    const draft = document.querySelector("#draft");
+    let requestSerial = 0;
+
+    function clearOutcome() {
+      topic.textContent = "";
+      draft.textContent = "";
+      outcome.hidden = true;
+    }
+
+    function showNotice(text) {
+      clearOutcome();
+      notice.hidden = false;
+      notice.textContent = text;
+    }
+
+    function showReady(payload) {
+      notice.hidden = true;
+      notice.textContent = "";
+      topic.textContent = topics[payload.topic];
+      draft.textContent = payload.draft;
+      outcome.hidden = false;
+    }
+
+    function isReady(payload) {
+      return Boolean(payload)
+        && payload.status === "ready"
+        && Object.hasOwn(topics, payload.topic)
+        && typeof payload.draft === "string"
+        && payload.draft.trim() !== "";
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const current = ++requestSerial;
+      button.disabled = true;
+      result.setAttribute("aria-busy", "true");
+      try {
+        if (message.value.trim() === "") {
+          showNotice("Введите текст заявки — пустое сообщение разобрать нельзя.");
+          return;
+        }
+        showNotice("Разбираем заявку…");
+        const reply = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: message.value }),
+        });
+        const payload = await reply.json();
+        if (current !== requestSerial) return;
+        if (isReady(payload)) {
+          showReady(payload);
+          return;
+        }
+        if (payload?.status === "invalid_input") {
+          showNotice("Введите текст заявки — пустое сообщение разобрать нельзя.");
+          return;
+        }
+        if (payload?.status === "manual_review") {
+          showNotice("Черновик не готов. Разберите заявку вручную, ответ клиенту не подготовлен.");
+          return;
+        }
+        showNotice("Сервис не смог разобрать заявку. Попробуйте ещё раз или разберите её вручную.");
+      } catch {
+        if (current !== requestSerial) return;
+        showNotice("Сервис временно недоступен. Попробуйте ещё раз или разберите заявку вручную.");
+      } finally {
+        if (current === requestSerial) {
+          button.disabled = false;
+          result.removeAttribute("aria-busy");
+        }
+      }
+    });
+  </script>
+</body>
+</html>
